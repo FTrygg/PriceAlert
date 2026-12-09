@@ -1,0 +1,13 @@
+services:
+  price-checker:
+    build: .
+    container_name: price-checker
+    restart: unless-stopped
+    environment:
+      CONFIG_FILE: /config/config.toml
+    volumes:
+      - ./config:/config:ro
+      - price-alert-data:/data
+
+volumes:
+  price-alert-data:
