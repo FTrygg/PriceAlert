@@ -1,7 +1,6 @@
 [app]
 interval = "3h"
 run_once = false
-state_file = "/data/seen.json"
 
 [http]
 timeout_seconds = 20
@@ -9,18 +8,20 @@ user_agent = "Mozilla/5.0 (compatible; PriceAlert/1.0)"
 
 [[sites]]
 name = "Acer-Sonderposten"
-url = "https://www.acersonderposten.de/PC/"
-keywords = ["RTX 3070", "RTX 3080", "RTX 3090"]
-exclude_keywords = []
+root_url = "https://www.acersonderposten.de/PC/"
+keywords = ["5070", "5080", "5090"]
 max_price = 1900.00
 decimal_separator = ","
 
-[sites.selectors]
+offer_link = "product-name stretched-link"
 title = "product-detail-name"
 description = "product-detail-description-text"
 price = "product-detail-price"
 
 [email]
-email_prefix = "PriceAlert"
-to_addresses = [""]
+email_tag = "PriceAlert"
+to_addresses = ["youremail@provider.com"]
 subject = "New price alert"
+smtp_server = "smtp.provider.com"
+smtp_port = 465
+use_ssl = true

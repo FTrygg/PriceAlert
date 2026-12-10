@@ -5,6 +5,7 @@ import smtplib
 import time
 import os
 import re
+from dotenv import load_dotenv
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from email.message import EmailMessage
@@ -16,6 +17,7 @@ import tomllib
 from bs4 import BeautifulSoup
 
 LOG = logging.getLogger("price_alert")
+load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env", override=False)
 
 UNIT_SECONDS = {
     "s": 1,
@@ -35,117 +37,129 @@ def load_config(path: str) -> dict:
     with open(path, "rb") as file:
         return tomllib.load(file)
 
-def text_from(soup: BeautifulSoup, item, selector: str) -> str:
-    if not selector:
-        return ""
-    node = item.select_one(selector)
-    return " ".join(node.get_text(" ", strip=True).split()) if node else ""
-
-
-def parse_price(raw: str) -> Decimal | None:
-    if not raw:
-        return None
-
+def parse_price(site: dict, raw: str) -> Decimal | None:
     cleaned = "".join(ch for ch in raw if ch.isdigit() or ch in ".,")
-    if not cleaned:
-        return None
+    
+    if site.get("decimal_separator", ",") == ",":
+        cleaned = cleaned.replace(".", "")
+        cleaned = cleaned.replace(",", ".")
 
-    if "." in cleaned and "," in cleaned:
-        decimal_separator = "." if cleaned.rfind(".") > cleaned.rfind(",") else ","
-        thousands_separator = "," if decimal_separator == "." else "."
-        cleaned = cleaned.replace(thousands_separator, "")
-        cleaned = cleaned.replace(decimal_separator, ".")
-    elif "," in cleaned:
-        cleaned = cleaned.replace(".", "").replace(",", ".")
+    if site.get("decimal_separator", ",") == ".":
+        cleaned = cleaned.replace(",", "")
 
     try:
         return Decimal(cleaned)
     except InvalidOperation:
         return None
 
+def has_any_keyword(text: str, keywords: list[str]) -> bool:
+    if not keywords or not text:
+        return False
 
-def fetch_items(session: requests.Session, site: dict, http: dict) -> list:
+    parts = []
+    for kw in keywords:
+        escaped = re.escape(kw)
+        prefix = r"(?<!\w)" if re.match(r"\w", kw[0]) else ""
+        suffix = r"(?!\w)" if re.search(r"\w$", kw[-1]) else ""
+        parts.append(f"{prefix}{escaped}{suffix}")
+
+    pattern = re.compile("|".join(parts), flags=re.IGNORECASE)
+    return bool(pattern.search(text))
+
+def is_match(text: str, price: Decimal, site: dict) -> bool:
+    keywords = site.get("keywords", [])
+    if has_any_keyword(text, keywords) and site.get("max_price") is not None and price is not None and price <= Decimal(site["max_price"]):
+        return True
+    else:
+        return False
+
+def fetch_offers(session: requests.Session,) -> list[str]:
+  
+    return offers
+
+def fetch_item_urls(session: requests.Session, site: dict, http: dict) -> list:
+    offer_urls = []
     headers = {"User-Agent": http.get("user_agent", "PriceAlert/1.0")}
-    response = session.get(site["url"], headers=headers, timeout=http.get("timeout_seconds", 20))
-    response.raise_for_status()
-    soup = BeautifulSoup(response.text, "html.parser")
+    root_url = site.get("root_url", site["root_url"])
+    #remove this at some point, other pages might have a different structure
+    page = 1
+    while True:
+        url = root_url if page == 1 else f"{root_url}?p={page}"
+        response = session.get(url, headers=headers, timeout=http.get("timeout_seconds", 20), allow_redirects=False)
+        response.raise_for_status()
 
-    selectors = site["selectors"]
-    item_selector = selectors["item"]
-    items = []
+        if response.status_code == 301 or response.status_code == 302: #then the page does not exist, we are done
+            break
 
-    for item in soup.select(item_selector):
-        title = text_from(soup, item, selectors.get("title", ""))
-        description = text_from(soup, item, selectors.get("description", ""))
-        price_text = text_from(soup, item, selectors["price"])
-        price = parse_price(price_text)
+        soup = BeautifulSoup(response.text, "html.parser")
+        offer_links = soup.find_all("a", class_=site.get("offer_link"))
+        offer_urls.extend([offer.get("href") for offer in offer_links if offer.get("href")])
+        page += 1
 
-        link = ""
-        link_selector = selectors.get("link", "")
-        if link_selector:
-            node = item.select_one(link_selector)
-            if node:
-                link = node.get("href", "")
-        if link:
-            link = urljoin(site["url"], link)
+    return offer_urls
 
-        items.append({
-            "title": title,
-            "description": description,
-            "price_text": price_text,
-            "price": price,
-            "link": link,
-        })
+def get_matches_from_urls(session: requests.Session, urls: list[str], site: dict, http: dict) -> list[dict]:
+    matches = []
+    for url in urls:
+        headers = {"User-Agent": http.get("user_agent", "PriceAlert/1.0")}
+        response = session.get(url, headers=headers, timeout=http.get("timeout_seconds", 20))
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "html.parser")
+    
+        title = soup.find(class_=site['title'])
+        title = title.get_text(strip=True) if title else None
 
-    return items
+        price = soup.find(class_=site["price"])
+        price = price.get_text(strip=True) if price else None
+
+        price_val = parse_price(site, price) if price else None
+
+        description = soup.find(class_=site["description"])
+        description = description.get_text(separator=" ", strip=True) if description else None
+
+        if is_match(description, price_val, site):
+            matches.append({
+                "site": site["name"],
+                "title": title,
+                "link": url,
+                "price": price_val,
+                "price_text": price,
+                "description": description,
+            })
+
+    return matches
 
 
-def is_match(item: dict, site: dict) -> bool:
-    search_text = f"{item['title']} {item['description']}".lower()
-    keywords = [word.lower() for word in site.get("keywords", [])]
-    excluded = [word.lower() for word in site.get("exclude_keywords", [])]
-
-    if excluded and any(word in search_text for word in excluded):
-        return False
-    if not keywords or not any(word in search_text for word in keywords):
-        return False
-
-    price = item["price"]
-    if price is None:
-        return False
-    return price <= Decimal(str(site["max_price"]))
 
 
 def send_email(config: dict, matches: list[dict]) -> None:
     email = config["email"]
-    smtp = email["smtp"]
 
     message = EmailMessage()
     message["Subject"] = email.get("subject", "Price alert found")
-    message["From"] = email["from_address"]
-    message["To"] = ", ".join(email["to_addresses"])
+    message["From"] = os.environ.get("EMAIL")
+    message["To"] = ", ".join([addr.split("@")[0] + "+" + email["email_tag"] + "@" + addr.split("@")[1] for addr in email["to_addresses"]]) 
 
     lines = ["The following price alerts matched:\n"]
+    
     for match in matches:
-        lines.append(f"- {match['title']}")
-        lines.append(f"  Price: {match['price_text']}")
-        if match["description"]:
-            lines.append(f"  Description: {match['description']}")
-        if match["link"]:
-            lines.append(f"  Link: {match['link']}")
-        lines.append("")
+        lines.append(f"Found at: {match['site']}")
+        lines.append(f"{match['title']}")
+        lines.append(f"Price:\t {match['price_text']}")
+        lines.append(f"Link:\t {match['link']}")
+        lines.append(f"Description:\n {match['description']}\n")
+       
     message.set_content("\n".join(lines))
 
-    if smtp.get("use_ssl", False):
-        server = smtplib.SMTP_SSL(smtp["host"], smtp["port"])
+    if email.get("use_ssl", False):
+        server = smtplib.SMTP_SSL(email["smtp_server"], email["smtp_port"])
     else:
-        server = smtplib.SMTP(smtp["host"], smtp["port"])
+        server = smtplib.SMTP(email["smtp_server"], email["smtp_port"])
+        server.starttls()
 
     with server:
-        if smtp.get("starttls", True):
-            server.starttls()
-        username = os.environ.get("SMTP_USERNAME") or smtp.get("username")
-        password = os.environ.get("SMTP_PASSWORD") or smtp.get("password")
+        username = os.environ.get("EMAIL")
+        password = os.environ.get("EMAIL_API_KEY")
         if username:
             server.login(username, password or "")
         server.send_message(message)
@@ -166,21 +180,24 @@ def save_state(path: Path, state: set[str]) -> None:
 
 
 def run_once(config: dict) -> None:
-    state_path = Path(config["app"].get("state_file", "/data/seen.json"))
+    state_path = Path(__file__).parent.parent / "data" / "seen.json"
+
+
     seen = load_state(state_path)
     new_matches = []
 
     with requests.Session() as session:
         for site in config["sites"]:
             try:
-                for item in fetch_items(session, site, config.get("http", {})):
-                    if not is_match(item, site):
-                        continue
+                urls = fetch_item_urls(session, site, config.get("http", {}))
+                matches = get_matches_from_urls(session, urls, site, config.get("http", {}))
 
-                    key = item["link"] or f"{site['name']}|{item['title']}|{item['price_text']}"
-                    if key not in seen:
-                        seen.add(key)
-                        new_matches.append({**item, "site": site["name"]})
+                for match in matches:
+                    if match["link"] not in seen:
+                        seen.add(match["link"])
+                        new_matches.append(match)
+
+
             except requests.RequestException as exc:
                 LOG.error("Could not check %s: %s", site["name"], exc)
             except Exception:
@@ -198,24 +215,16 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     #config_path = Path(os.environ.get("CONFIG_FILE", "/config/config.toml"))
     config_path = Path(__file__).parent.parent / "config" / "config.toml"
+    
     config = load_config(str(config_path))
     interval = parse_seconds(config["app"].get("interval", "1d"))
-    print(interval)
 
+    run_once(config)
 
-#def main() -> None:
-#    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-#    config_path = Path(os.environ.get("CONFIG_FILE", "/config/config.toml"))
-#    config = load_config(str(config_path))
-#
-#    interval = int(config["app"].get("interval_seconds", 900))
-#    run_once(config)
-#
-#    if not config["app"].get("run_once", False):
-#        while True:
-#            time.sleep(interval)
-#            run_once(config)
-
+    if not config["app"].get("run_once", False):
+        while True:
+            time.sleep(interval)
+            run_once(config)
 
 if __name__ == "__main__":
     main()
