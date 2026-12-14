@@ -2,20 +2,26 @@
 
 A configurable Docker service that watches websites for keyword and price matches, then sends an email alert. It uses Beautiful Soup for HTML parsing and TOML for site and SMTP configuration.
 
-## Setup
+## Docker setup
 
-1. Copy environment variables:
+1. Create the environment file:
 
    ```sh
    cp .env.example .env
    ```
 
-2. Edit `config/config.toml`:
+   Set `EMAIL` to the SMTP login/sender address and `EMAIL_API_KEY` to the provider password or app password.
+
+2. Copy and edit the configuration:
+
+   ```sh
+   cp config/config_example.toml config/config.toml
+   ```
 
    - Add one `[[sites]]` table per website.
-   - Set `url`, `keywords`, `exclude_keywords`, and `max_price`.
-   - Set CSS selectors under `[sites.selectors]`.
-   - Configure `from_address`, `to_addresses`, and your SMTP server.
+   - Set `root_url`, `keywords`, `exclude_keywords`, and `max_price`.
+   - Set `offer_link`, `title`, `description`, and `price` CSS selectors.
+   - Configure `to_addresses`, `smtp_server`, and `smtp_port` in `[email]`.
 
 3. Start the container:
 
@@ -41,17 +47,27 @@ The site selector fields are:
 
 All selector values use CSS selector syntax. Matching is case-insensitive. A listing is new only when a link or title/price combination has not already been seen.
 
-The `seen.json` state file is stored in the `price-alert-data` Docker volume.
+The `seen.json` state file is stored in the `price-alert-data` Docker volume at `/data/seen.json`. Relative offer URLs are resolved against the site root URL.
 
 For a one-time check instead of a recurring loop, set `run_once = true` in `config/config.toml`.
 
 ## Security
 
-Do not commit `.env`. Docker Compose loads `.env` automatically. SMTP username and password in the environment override values in the TOML file.
+Do not commit `.env` or `config/config.toml`. Docker Compose loads `.env` automatically and mounts `config/config.toml` read-only.
+
+`EMAIL` and `EMAIL_API_KEY` override optional `email.username`, `email.from_address`, and `email.password` values in the TOML file. Prefer environment variables for secrets.
 
 ## Local Python run
 
 ```sh
 python -m pip install -r requirements.txt
 CONFIG_FILE=config/config.toml python app/price_checker.py
+```
+
+On Windows PowerShell, set the environment variables with:
+
+```powershell
+$env:CONFIG_FILE="config/config.toml"
+$env:STATE_FILE="data/seen.json"
+python app/price_checker.py
 ```

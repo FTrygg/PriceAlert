@@ -73,10 +73,6 @@ def is_match(text: str, price: Decimal, site: dict) -> bool:
     else:
         return False
 
-def fetch_offers(session: requests.Session,) -> list[str]:
-  
-    return offers
-
 def fetch_item_urls(session: requests.Session, site: dict, http: dict) -> list:
     offer_urls = []
     headers = {"User-Agent": http.get("user_agent", "PriceAlert/1.0")}
@@ -139,8 +135,20 @@ def send_email(config: dict, matches: list[dict]) -> None:
 
     message = EmailMessage()
     message["Subject"] = email.get("subject", "Price alert found")
-    message["From"] = os.environ.get("EMAIL")
-    message["To"] = ", ".join([addr.split("@")[0] + "+" + email["email_tag"] + "@" + addr.split("@")[1] for addr in email["to_addresses"]]) 
+    sender = os.environ.get("EMAIL") or email.get("from_address") or email.get("username")
+    if not sender:
+        raise ValueError("Email sender is not configured; set EMAIL or email.from_address")
+    message["From"] = sender
+
+    recipients = email["to_addresses"]
+    email_tag = email.get("email_tag")
+    if email_tag:
+        recipients = [
+            addr.split("@")[0] + "+" + email_tag + "@" + addr.split("@")[1]
+            if "@" in addr else addr
+            for addr in recipients
+        ]
+    message["To"] = ", ".join(recipients)
 
     lines = ["The following price alerts matched:\n"]
     
@@ -160,8 +168,8 @@ def send_email(config: dict, matches: list[dict]) -> None:
         server.starttls()
 
     with server:
-        username = os.environ.get("EMAIL")
-        password = os.environ.get("EMAIL_API_KEY")
+        username = os.environ.get("EMAIL") or email.get("username") or sender
+        password = os.environ.get("EMAIL_API_KEY") or email.get("password")
         if username:
             server.login(username, password or "")
         server.send_message(message)
@@ -182,7 +190,8 @@ def save_state(path: Path, state: set[str]) -> None:
 
 
 def run_once(config: dict) -> None:
-    state_path = Path(__file__).parent.parent / "data" / "seen.json"
+    default_state = Path(__file__).parent.parent / "data" / "seen.json"
+    state_path = Path(os.environ.get("STATE_FILE", str(default_state)))
 
 
     seen = load_state(state_path)
@@ -215,8 +224,8 @@ def run_once(config: dict) -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.DEBUG, format="%(asctime)s %(levelname)s %(message)s")
-    #config_path = Path(os.environ.get("CONFIG_FILE", "/config/config.toml"))
-    config_path = Path(__file__).parent.parent / "config" / "config.toml"
+    default_config = Path(__file__).parent.parent / "config" / "config.toml"
+    config_path = Path(os.environ.get("CONFIG_FILE", str(default_config)))
     
     config = load_config(str(config_path))
     interval = parse_seconds(config["app"].get("interval", "1d"))
