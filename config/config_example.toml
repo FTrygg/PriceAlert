@@ -10,7 +10,7 @@ user_agent = "Mozilla/5.0 (compatible; PriceAlert/1.0)"
 name = "Acer-Sonderposten"
 root_url = "https://www.acersonderposten.de/PC/"
 keywords = ["5070", "5080", "5090"]
-max_price = 1900.00
+max_price = 2000.00
 decimal_separator = ","
 
 offer_link = "product-name stretched-link"

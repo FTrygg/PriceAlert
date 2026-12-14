@@ -117,6 +117,8 @@ def get_matches_from_urls(session: requests.Session, urls: list[str], site: dict
         description = soup.find(class_=site["description"])
         description = description.get_text(separator=" ", strip=True) if description else None
 
+        LOG.debug(f"Checking link: {url} - {title} - {price_val} - {description} Match? -> {is_match(description, price_val, site)}")
+
         if is_match(description, price_val, site):
             matches.append({
                 "site": site["name"],
@@ -212,7 +214,7 @@ def run_once(config: dict) -> None:
             LOG.exception("Could not send email")
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.basicConfig(level=logging.DEBUG, format="%(asctime)s %(levelname)s %(message)s")
     #config_path = Path(os.environ.get("CONFIG_FILE", "/config/config.toml"))
     config_path = Path(__file__).parent.parent / "config" / "config.toml"
     
@@ -224,6 +226,7 @@ def main() -> None:
     if not config["app"].get("run_once", False):
         while True:
             time.sleep(interval)
+            LOG.debug(f"Sleeping for {interval} seconds before next check...")
             run_once(config)
 
 if __name__ == "__main__":
