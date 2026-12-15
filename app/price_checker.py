@@ -5,8 +5,8 @@ import smtplib
 import time
 import os
 import re
+import shutil
 from dotenv import load_dotenv
-from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from email.message import EmailMessage
 from pathlib import Path
@@ -36,6 +36,26 @@ def parse_seconds(value: str) -> int:
 def load_config(path: str) -> dict:
     with open(path, "rb") as file:
         return tomllib.load(file)
+
+def ensure_config(config_path: Path, example_path: Path) -> bool:
+    if not config_path.exists():
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(example_path, config_path)
+        LOG.warning(
+            "Created config file at %s from %s. Adapt it before starting PriceAlert again.",
+            config_path,
+            example_path,
+        )
+        return False
+
+    if config_path.read_bytes() == example_path.read_bytes():
+        LOG.warning(
+            "Config file at %s still matches the example. Adapt it before PriceAlert can run.",
+            config_path,
+        )
+        return False
+
+    return True
 
 def parse_price(site: dict, raw: str) -> Decimal | None:
     cleaned = "".join(ch for ch in raw if ch.isdigit() or ch in ".,")
@@ -68,28 +88,34 @@ def has_any_keyword(text: str, keywords: list[str]) -> bool:
 
 def is_match(text: str, price: Decimal, site: dict) -> bool:
     keywords = site.get("keywords", [])
-    if has_any_keyword(text, keywords) and site.get("max_price") is not None and price is not None and price <= Decimal(site["max_price"]):
-        return True
-    else:
+    if has_any_keyword(text, site.get("exclude_keywords", [])):
         return False
+    if not has_any_keyword(text, keywords):
+        return False
+    if site.get("max_price") is None:
+        return True
+    return price is not None and price <= Decimal(str(site["max_price"]))
 
 def fetch_item_urls(session: requests.Session, site: dict, http: dict) -> list:
     offer_urls = []
     headers = {"User-Agent": http.get("user_agent", "PriceAlert/1.0")}
-    root_url = site.get("root_url", site["root_url"])
+    root_url = site["root_url"]
     #remove this at some point, other pages might have a different structure
     page = 1
     while True:
         url = root_url if page == 1 else f"{root_url}?p={page}"
-        response = session.get(url, headers=headers, timeout=http.get("timeout_seconds", 20), allow_redirects=False)
+        response = session.get(url, headers=headers, timeout=http.get("timeout_seconds", 20))
         response.raise_for_status()
-
-        if response.status_code == 301 or response.status_code == 302: #then the page does not exist, we are done
-            break
 
         soup = BeautifulSoup(response.text, "html.parser")
         offer_links = soup.find_all("a", class_=site.get("offer_link"))
-        offer_urls.extend([offer.get("href") for offer in offer_links if offer.get("href")])
+        offer_urls.extend([
+            urljoin(root_url, offer["href"])
+            for offer in offer_links
+            if offer.get("href")
+        ])
+        if not offer_links:
+            break
         page += 1
 
     return offer_urls
@@ -113,9 +139,17 @@ def get_matches_from_urls(session: requests.Session, urls: list[str], site: dict
         description = soup.find(class_=site["description"])
         description = description.get_text(separator=" ", strip=True) if description else None
 
-        LOG.debug(f"Checking link: {url} - {title} - {price_val} - {description} Match? -> {is_match(description, price_val, site)}")
+        searchable_text = " ".join(part for part in (title, description) if part)
+        LOG.debug(
+            "Checking link: %s - %s - %s - %s Match? -> %s",
+            url,
+            title,
+            price_val,
+            description,
+            is_match(searchable_text, price_val, site),
+        )
 
-        if is_match(description, price_val, site):
+        if is_match(searchable_text, price_val, site):
             matches.append({
                 "site": site["name"],
                 "title": title,
@@ -224,9 +258,14 @@ def run_once(config: dict) -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.DEBUG, format="%(asctime)s %(levelname)s %(message)s")
-    default_config = Path(__file__).parent.parent / "config" / "config.toml"
+    project_dir = Path(__file__).resolve().parent.parent
+    default_config = project_dir / "config" / "config.toml"
     config_path = Path(os.environ.get("CONFIG_FILE", str(default_config)))
-    
+
+    example_path = project_dir / "config" / "config_example.toml"
+    if not ensure_config(config_path, example_path):
+        return
+
     config = load_config(str(config_path))
     interval = parse_seconds(config["app"].get("interval", "1d"))
 

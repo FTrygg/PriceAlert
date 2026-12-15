@@ -2,14 +2,14 @@ services:
   price-checker:
     build: .
     container_name: price-checker
-    restart: unless-stopped
+    restart: on-failure
     env_file:
       - .env
     environment:
       CONFIG_FILE: /config/config.toml
       STATE_FILE: /data/seen.json
     volumes:
-      - ./config:/config:ro
+      - ./config:/config
       - price-alert-data:/data
 
 volumes:
