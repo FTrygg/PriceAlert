@@ -4,11 +4,10 @@ services:
     container_name: price-checker
     restart: on-failure
     environment:
-      CONFIG_FILE: /config/config.toml
-      STATE_FILE: /data/seen.json
+      CONFIG_FILE: /app/config/config.toml
+      STATE_FILE: /app/data/seen.json
     volumes:
-      - ./config:/config
-      - price-alert-data:/data
+      - price-alert-data:/app/data
 
 volumes:
   price-alert-data:

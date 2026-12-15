@@ -37,20 +37,32 @@ def load_config(path: str) -> dict:
     with open(path, "rb") as file:
         return tomllib.load(file)
 
-def ensure_config(config_path: Path, example_path: Path) -> bool:
+def ensure_config(config_path: Path, example_path: Path | None) -> bool:
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if example_path is not None:
+        template_bytes = example_path.read_bytes()
+        # Also materialize config_example.toml next to config_path for easy browsing
+        target_example = config_path.parent / "config_example.toml"
+        if not target_example.exists():
+            target_example.write_bytes(template_bytes)
+    else:
+        template_bytes = STARTER_CONFIG_TOML.encode("utf-8")
+        target_example = config_path.parent / "config_example.toml"
+        if not target_example.exists():
+            target_example.write_bytes(template_bytes)
+
     if not config_path.exists():
-        config_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(example_path, config_path)
+        config_path.write_bytes(template_bytes)
         LOG.warning(
-            "Created config file at %s from %s. Adapt it before starting PriceAlert again.",
+            "Created starter config at %s. Edit it and restart the stack before running checks.",
             config_path,
-            example_path,
         )
         return False
 
-    if config_path.read_bytes() == example_path.read_bytes():
+    if config_path.read_bytes() == template_bytes:
         LOG.warning(
-            "Config file at %s still matches the example. Adapt it before PriceAlert can run.",
+            "Config at %s still matches the starter template. Edit it before PriceAlert runs.",
             config_path,
         )
         return False
