@@ -298,8 +298,8 @@ def main() -> None:
 
     if not config["app"].get("run_once", False):
         while True:
-            time.sleep(interval)
             LOG.debug(f"Sleeping for {interval} seconds before next check...")
+            time.sleep(interval)
             run_once(config)
 
 if __name__ == "__main__":
