@@ -5,15 +5,14 @@ import smtplib
 import time
 import os
 import re
-import shutil
+import requests
+import tomllib
+
 from dotenv import load_dotenv
 from decimal import Decimal, InvalidOperation
 from email.message import EmailMessage
 from pathlib import Path
 from urllib.parse import urljoin
-
-import requests
-import tomllib
 from bs4 import BeautifulSoup
 
 LOG = logging.getLogger("price_alert")
@@ -116,8 +115,11 @@ def fetch_item_urls(session: requests.Session, site: dict, http: dict) -> list:
     page = 1
     while True:
         url = root_url if page == 1 else f"{root_url}?p={page}"
-        response = session.get(url, headers=headers, timeout=http.get("timeout_seconds", 20))
+        response = session.get(url, headers=headers, timeout=http.get("timeout_seconds", 20), allow_redirects=False)
         response.raise_for_status()
+
+        if response.status_code == 301 or response.status_code == 302: #then the page does not exist, we are done
+            break
 
         soup = BeautifulSoup(response.text, "html.parser")
         offer_links = soup.find_all("a", class_=site.get("offer_link"))
