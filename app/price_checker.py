@@ -275,6 +275,7 @@ def main() -> None:
     project_dir = Path(__file__).resolve().parent.parent
     default_config = project_dir / "config" / "config.toml"
     config_path = Path(os.environ.get("CONFIG_FILE", str(default_config)))
+    config_path.parent.mkdir(parents=True, exist_ok=True)
 
     example_candidates = (
         config_path.parent / "config_example.toml",

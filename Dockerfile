@@ -10,9 +10,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app/ ./app/
-COPY config/ ./config/
-RUN mkdir -p /app/data
+COPY config/config_example.toml /app/config/config_example.toml
+RUN mkdir -p /app/config /app/data
 
-VOLUME ["/app/data"]
+VOLUME ["/app/config", "/app/data"]
 
 CMD ["python", "app/price_checker.py"]
