@@ -262,7 +262,17 @@ def main() -> None:
     default_config = project_dir / "config" / "config.toml"
     config_path = Path(os.environ.get("CONFIG_FILE", str(default_config)))
 
-    example_path = project_dir / "config" / "config_example.toml"
+    example_candidates = (
+        config_path.parent / "config_example.toml",
+        project_dir / "config" / "config_example.toml",
+        Path("/config/config_example.toml"),
+    )
+    example_path = next((path for path in example_candidates if path.is_file()), None)
+    if example_path is None:
+        raise FileNotFoundError(
+            "Could not find config_example.toml beside the config file or in the application config directory."
+        )
+
     if not ensure_config(config_path, example_path):
         return
 
