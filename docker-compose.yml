@@ -3,8 +3,6 @@ services:
     build: .
     container_name: price-checker
     restart: on-failure
-    env_file:
-      - .env
     environment:
       CONFIG_FILE: /config/config.toml
       STATE_FILE: /data/seen.json
