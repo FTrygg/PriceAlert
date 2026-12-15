@@ -6,6 +6,8 @@ services:
     environment:
       CONFIG_FILE: /config/config.toml
       STATE_FILE: /data/seen.json
+      EMAIL_API_KEY: ${EMAIL_API_KEY}
+      EMAIL: ${EMAIL}
     volumes:
       - ./config:/config
       - price-alert-data:/data
